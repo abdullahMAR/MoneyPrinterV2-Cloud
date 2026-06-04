@@ -1,0 +1,188 @@
+name: YouTube Shorts Auto-Publisher
+
+on:
+  schedule:
+    # Run daily at 9:00 AM UTC
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: 'Video topic (optional, will use random if empty)'
+        required: false
+        type: string
+
+env:
+  PYTHON_VERSION: '3.12'
+  GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+  PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+  YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+  YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+  EDGE_TTS_VOICE: 'en-US-AriaNeural'
+
+jobs:
+  generate-and-publish:
+    name: Generate & Publish YouTube Shorts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    
+    permissions:
+      contents: read
+      packages: read
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ffmpeg \
+            imagemagick \
+            libmagickwand-dev \
+            libssl-dev \
+            libffi-dev \
+            xvfb \
+            firefox-geckodriver \
+            firefox
+          
+          # Configure ImageMagick to support full operations
+          sudo sed -i '/PDF/s/^//' /etc/ImageMagick-6/policy.xml || true
+          sudo sed -i '/PDF/s/^//' /etc/ImageMagick-7/policy.xml || true
+
+      - name: Create .env File
+        run: |
+          cat > .env << EOF
+          GROQ_API_KEY=${{ secrets.GROQ_API_KEY }}
+          PEXELS_API_KEY=${{ secrets.PEXELS_API_KEY }}
+          YOUTUBE_CLIENT_ID=${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET=${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          EDGE_TTS_VOICE=en-US-AriaNeural
+          GROQ_MODEL=llama-3.1-70b-versatile
+          VERBOSE=false
+          HEADLESS=true
+          EOF
+
+      - name: Install Python Dependencies
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          pip install -r requirements.txt
+
+      - name: Verify Environment Setup
+        run: |
+          python -c "
+          import os
+          from config import get_groq_api_key, get_groq_model
+          
+          required_vars = {
+              'GROQ_API_KEY': 'Groq API',
+              'PEXELS_API_KEY': 'Pexels API',
+              'YOUTUBE_CLIENT_ID': 'YouTube Client ID',
+              'YOUTUBE_CLIENT_SECRET': 'YouTube Client Secret'
+          }
+          
+          missing = [f'{var} ({name})' for var, name in required_vars.items() if not os.environ.get(var)]
+          
+          if missing:
+              print(f'❌ Missing: {missing}')
+              exit(1)
+          
+          print('✅ Environment verified')
+          print(f'   Groq Model: {get_groq_model()}')
+          "
+
+      - name: Create Cache Directories
+        run: |
+          mkdir -p .mp
+          mkdir -p ~/.mozilla/firefox/
+          chmod 755 .mp
+
+      - name: Generate and Upload YouTube Shorts
+        id: generate
+        run: |
+          python src/cloud_runner.py
+        env:
+          DISPLAY: :99
+        timeout-minutes: 40
+        continue-on-error: false
+
+      - name: Check Generated Files
+        if: always()
+        run: |
+          echo "📁 Cache Directory Contents:"
+          ls -lah .mp/ 2>/dev/null | head -20 || echo "Cache directory empty"
+          
+          # Count generated files
+          VIDEOS=$(find .mp/ -name "*.mp4" 2>/dev/null | wc -l)
+          AUDIOS=$(find .mp/ -name "*.wav" 2>/dev/null | wc -l)
+          IMAGES=$(find .mp/ -name "*.png" 2>/dev/null | wc -l)
+          
+          echo ""
+          echo "📊 Generated Artifacts:"
+          echo "   Videos: $VIDEOS"
+          echo "   Audio files: $AUDIOS"
+          echo "   Images: $IMAGES"
+
+      - name: Upload Artifacts for Debugging
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-output-${{ github.run_id }}
+          path: .mp/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Generate Job Summary
+        if: always()
+        run: |
+          echo "## 🎬 Video Generation Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Workflow:** YouTube Shorts Auto-Publisher" >> $GITHUB_STEP_SUMMARY
+          echo "**Run ID:** ${{ github.run_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Timestamp:** $(date -u +'%Y-%m-%d %H:%M:%S UTC')" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          
+          if [ -f ".mp/final_video.mp4" ]; then
+              SIZE=$(du -h .mp/final_video.mp4 | cut -f1)
+              echo "✅ **Status:** Video generated and uploaded successfully" >> $GITHUB_STEP_SUMMARY
+              echo "📊 **Video Size:** $SIZE" >> $GITHUB_STEP_SUMMARY
+          else
+              echo "⚠️ **Status:** Check logs for details" >> $GITHUB_STEP_SUMMARY
+          fi
+          
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
+          echo "- Check [YouTube Studio](https://studio.youtube.com) for published videos" >> $GITHUB_STEP_SUMMARY
+          echo "- Download artifacts for debugging if needed" >> $GITHUB_STEP_SUMMARY
+          echo "- Review [workflow logs](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})" >> $GITHUB_STEP_SUMMARY
+
+      - name: Notify on Success
+        if: success()
+        run: |
+          echo "🎉 YouTube Shorts workflow completed successfully!"
+          
+      - name: Notify on Failure
+        if: failure()
+        run: |
+          echo "❌ Workflow failed. Check logs for details."
+          exit 1
+
+  cleanup:
+    name: Cleanup Artifacts
+    runs-on: ubuntu-latest
+    needs: generate-and-publish
+    if: always()
+    steps:
+      - name: Delete Artifacts Older Than 7 Days
+        uses: geekyeggo/delete-artifact@v2
+        with:
+          name: video-output-*
+

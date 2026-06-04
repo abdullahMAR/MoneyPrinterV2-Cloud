@@ -1,0 +1,23 @@
+{
+  "verbose": true,
+  "headless": true,
+  "threads": 4,
+  "is_for_kids": false,
+  "font": "bold_font.ttf",
+  "imagemagick_path": "/usr/bin/convert",
+  "script_sentence_length": 4,
+  "stt_provider": "local_whisper",
+  "whisper_model": "base",
+  "whisper_device": "auto",
+  "whisper_compute_type": "int8",
+  "nanobanana2_api_base_url": "https://generativelanguage.googleapis.com/v1beta",
+  "nanobanana2_api_key": "",
+  "nanobanana2_model": "gemini-3.1-flash-image-preview",
+  "nanobanana2_aspect_ratio": "9:16",
+  "email": {
+    "smtp_server": "smtp.gmail.com",
+    "smtp_port": 587,
+    "username": "",
+    "password": ""
+  }
+}

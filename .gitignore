@@ -1,0 +1,26 @@
+__pycache__
+config.json
+.mp/
+venv/
+Songs/
+google-maps-scraper-0.9.7/
+niche.txt
+*.exe
+auto.sh
+.DS_Store
+
+# Environment & Secrets (CRITICAL - Never commit!)
+.env
+.env.local
+.env.*.local
+client_secrets.json
+client_secret_*.json
+*.pem
+*.key
+
+# IDE & Tools
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
